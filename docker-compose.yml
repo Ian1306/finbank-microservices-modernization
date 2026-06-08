@@ -31,6 +31,36 @@ services:
       timeout: 5s
       retries: 10
 
+  audit-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: audit_service
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: bank
+    ports:
+      - "5435:5432"
+    volumes:
+      - audit_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bank -d audit_service"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    environment:
+      RABBITMQ_DEFAULT_USER: bank
+      RABBITMQ_DEFAULT_PASS: bank
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   modular-bank:
     build:
       context: .
@@ -58,8 +88,42 @@ services:
       ConnectionStrings__Default: Host=notifications-postgres;Port=5432;Database=notifications_service;Username=bank;Password=bank
       Jwt__Secret: modular-bank-dev-secret-change-in-production-min-32-chars!!
       Jwt__AccessExpirationMinutes: 15
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: bank
+      RabbitMq__Password: bank
+      RabbitMq__Exchange: finbank.events
+      RabbitMq__RoutingKey: notifications.created
+    ports:
+      - "5236:8080"
     depends_on:
       notifications-postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  audit-service:
+    build:
+      context: .
+      dockerfile: audit-service/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__AuditDb: Host=audit-postgres;Port=5432;Database=audit_service;Username=bank;Password=bank
+      Jwt__Secret: modular-bank-dev-secret-change-in-production-min-32-chars!!
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: bank
+      RabbitMq__Password: bank
+      RabbitMq__Exchange: finbank.events
+      RabbitMq__Queue: audit.notification-created
+      RabbitMq__RoutingKey: notifications.created
+    ports:
+      - "5237:8080"
+    depends_on:
+      audit-postgres:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
 
   gateway:
@@ -71,7 +135,9 @@ services:
     depends_on:
       - modular-bank
       - notifications-service
+      - audit-service
 
 volumes:
   postgres_data:
   notifications_postgres_data:
+  audit_postgres_data:

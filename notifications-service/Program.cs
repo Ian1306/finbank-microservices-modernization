@@ -5,9 +5,11 @@ using Microsoft.OpenApi;
 using NotificationsService.Api;
 using NotificationsService.Application.Handlers;
 using NotificationsService.Application.Ports;
+using NotificationsService.Infrastructure.Messaging;
 using NotificationsService.Infrastructure.Persistence;
 using NotificationsService.Infrastructure.Repositories;
 using Npgsql;
+using System.Text.Json.Serialization;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -35,6 +37,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
     });
 builder.Services.AddAuthorization();
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+});
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -61,6 +67,8 @@ var dataSource = new NpgsqlDataSourceBuilder(connectionString)
 builder.Services.AddDbContext<NotificationsDbContext>(options =>
     options.UseNpgsql(dataSource));
 builder.Services.AddScoped<INotificationRepository, EfNotificationRepository>();
+builder.Services.Configure<RabbitMqOptions>(builder.Configuration.GetSection("RabbitMq"));
+builder.Services.AddScoped<IEventPublisher, RabbitMqEventPublisher>();
 builder.Services.AddScoped<CreateNotificationCommandHandler>();
 builder.Services.AddScoped<GetNotificationsQueryHandler>();
 
