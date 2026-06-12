@@ -17,4 +17,8 @@
     <PackageReference Include="Swashbuckle.AspNetCore" Version="10.1.7" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\building-blocks\Contracts\FinBank.Contracts.csproj" />
+  </ItemGroup>
+
 </Project>

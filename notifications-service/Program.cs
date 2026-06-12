@@ -69,6 +69,7 @@ builder.Services.AddDbContext<NotificationsDbContext>(options =>
 builder.Services.AddScoped<INotificationRepository, EfNotificationRepository>();
 builder.Services.Configure<RabbitMqOptions>(builder.Configuration.GetSection("RabbitMq"));
 builder.Services.AddScoped<IEventPublisher, RabbitMqEventPublisher>();
+builder.Services.AddHostedService<OutboxPublisherService>();
 builder.Services.AddScoped<CreateNotificationCommandHandler>();
 builder.Services.AddScoped<GetNotificationsQueryHandler>();
 
@@ -84,6 +85,25 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<NotificationsDbContext>();
     db.Database.EnsureCreated();
+    db.Database.ExecuteSqlRaw("""
+        create table if not exists notifications.outbox_messages (
+            id uuid primary key,
+            event_id uuid not null,
+            event_type varchar(150) not null,
+            event_version varchar(20) not null,
+            routing_key varchar(200) not null,
+            payload_json jsonb not null,
+            occurred_at_utc timestamp with time zone not null,
+            created_at_utc timestamp with time zone not null,
+            published_at_utc timestamp with time zone null,
+            publish_attempts integer not null,
+            last_error varchar(1000) null
+        );
+        create unique index if not exists ux_outbox_messages_event_id
+            on notifications.outbox_messages(event_id);
+        create index if not exists ix_outbox_messages_published_at_utc
+            on notifications.outbox_messages(published_at_utc);
+        """);
 }
 
 app.UseAuthentication();

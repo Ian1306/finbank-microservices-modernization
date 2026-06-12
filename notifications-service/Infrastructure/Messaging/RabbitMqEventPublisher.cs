@@ -1,8 +1,6 @@
 using System.Text;
-using System.Text.Json;
-using Microsoft.Extensions.Options;
-using NotificationsService.Application.DTOs;
 using NotificationsService.Application.Ports;
+using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 
 namespace NotificationsService.Infrastructure.Messaging;
@@ -15,14 +13,20 @@ public class RabbitMqOptions
     public string Password { get; set; } = "bank";
     public string Exchange { get; set; } = "finbank.events";
     public string RoutingKey { get; set; } = "notifications.created";
+    public int OutboxBatchSize { get; set; } = 20;
+    public int OutboxPollingSeconds { get; set; } = 5;
 }
 
 public class RabbitMqEventPublisher(IOptions<RabbitMqOptions> options) : IEventPublisher
 {
     private readonly RabbitMqOptions _options = options.Value;
 
-    public async Task PublishNotificationCreatedAsync(
-        NotificationCreatedEvent integrationEvent,
+    public async Task PublishAsync(
+        string eventId,
+        string eventType,
+        string payloadJson,
+        string routingKey,
+        IReadOnlyDictionary<string, string?> headers,
         CancellationToken cancellationToken)
     {
         var factory = new ConnectionFactory
@@ -42,20 +46,20 @@ public class RabbitMqEventPublisher(IOptions<RabbitMqOptions> options) : IEventP
             durable: true,
             cancellationToken: cancellationToken);
 
-        var json = JsonSerializer.Serialize(integrationEvent);
-        var body = Encoding.UTF8.GetBytes(json);
+        var body = Encoding.UTF8.GetBytes(payloadJson);
 
         var properties = new BasicProperties
         {
             Persistent = true,
-            MessageId = integrationEvent.EventId,
-            Type = integrationEvent.EventType,
-            Timestamp = new AmqpTimestamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+            MessageId = eventId,
+            Type = eventType,
+            Timestamp = new AmqpTimestamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
+            Headers = headers.ToDictionary(x => x.Key, x => (object?)x.Value)
         };
 
         await channel.BasicPublishAsync(
             exchange: _options.Exchange,
-            routingKey: _options.RoutingKey,
+            routingKey: routingKey,
             mandatory: false,
             basicProperties: properties,
             body: body,

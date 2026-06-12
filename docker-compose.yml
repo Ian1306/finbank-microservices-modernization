@@ -73,6 +73,8 @@ services:
       Jwt__RefreshExpirationDays: 7
       Notifications__Mode: Remote
       Notifications__RemoteBaseUrl: http://notifications-service:8080
+    ports:
+      - "5235:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -94,6 +96,8 @@ services:
       RabbitMq__Password: bank
       RabbitMq__Exchange: finbank.events
       RabbitMq__RoutingKey: notifications.created
+      RabbitMq__OutboxBatchSize: 20
+      RabbitMq__OutboxPollingSeconds: 5
     ports:
       - "5236:8080"
     depends_on:
@@ -118,6 +122,11 @@ services:
       RabbitMq__Exchange: finbank.events
       RabbitMq__Queue: audit.notification-created
       RabbitMq__RoutingKey: notifications.created
+      RabbitMq__DeadLetterExchange: finbank.events.dlx
+      RabbitMq__DeadLetterQueue: audit.notification-created.dlq
+      RabbitMq__DeadLetterRoutingKey: notifications.created.dead
+      RabbitMq__MaxRetryAttempts: 3
+      RabbitMq__RetryBaseDelayMilliseconds: 1000
     ports:
       - "5237:8080"
     depends_on:

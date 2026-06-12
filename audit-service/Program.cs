@@ -61,6 +61,17 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AuditDbContext>();
     db.Database.EnsureCreated();
+    db.Database.ExecuteSqlRaw("""
+        create table if not exists audit.processed_messages (
+            id uuid primary key,
+            event_id uuid not null,
+            event_type varchar(150) not null,
+            consumer varchar(150) not null,
+            processed_at_utc timestamp with time zone not null
+        );
+        create unique index if not exists ux_processed_messages_event_id_consumer
+            on audit.processed_messages(event_id, consumer);
+        """);
 }
 
 app.UseAuthentication();
