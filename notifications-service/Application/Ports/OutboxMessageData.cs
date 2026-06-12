@@ -6,4 +6,6 @@ public record OutboxMessageData(
     string EventVersion,
     string RoutingKey,
     string PayloadJson,
-    DateTime OccurredAtUtc);
+    DateTime OccurredAtUtc,
+    string? TraceParent,
+    string? TraceState);

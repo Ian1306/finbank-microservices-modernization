@@ -9,13 +9,16 @@ using ModularBank.Modules.Notifications.Infrastructure;
 using ModularBank.Modules.Audit.Infrastructure;
 using ModularBank.Modules.Audit.Api;
 using ModularBank.Shared.Infrastructure;
+using ModularBank.Shared.Infrastructure.Observability;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using System.Text;
 
+const string serviceName = "modular-bank";
 var builder = WebApplication.CreateBuilder(args);
+builder.AddFinBankObservability(serviceName);
 
 var connectionString = builder.Configuration.GetConnectionString("Default")
     ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured.");
@@ -65,6 +68,12 @@ builder.Services.AddAccountsModule(connectionString);
 builder.Services.AddTransfersModule(connectionString);
 builder.Services.AddNotificationsModule(connectionString, builder.Configuration);
 builder.Services.AddAuditModule(connectionString);
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<AuthDbContext>("auth-db")
+    .AddDbContextCheck<AccountsDbContext>("accounts-db")
+    .AddDbContextCheck<TransfersDbContext>("transfers-db")
+    .AddDbContextCheck<NotificationsDbContext>("notifications-db")
+    .AddDbContextCheck<AuditDbContext>("audit-db");
 
 var app = builder.Build();
 
@@ -90,8 +99,9 @@ using (var scope = app.Services.CreateScope())
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseFinBankObservability();
 
-app.MapGet("/health", () => "ok");
+app.MapHealthChecks("/health");
 app.MapAuthEndpoints();
 app.MapAccountsEndpoints();
 app.MapTransfersEndpoints();

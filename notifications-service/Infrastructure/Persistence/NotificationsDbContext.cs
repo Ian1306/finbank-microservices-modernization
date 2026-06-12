@@ -42,6 +42,8 @@ public class NotificationsDbContext(DbContextOptions<NotificationsDbContext> opt
             e.Property(x => x.EventVersion).HasColumnName("event_version").HasMaxLength(20).IsRequired();
             e.Property(x => x.RoutingKey).HasColumnName("routing_key").HasMaxLength(200).IsRequired();
             e.Property(x => x.PayloadJson).HasColumnName("payload_json").HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.TraceParent).HasColumnName("traceparent").HasMaxLength(200);
+            e.Property(x => x.TraceState).HasColumnName("tracestate").HasMaxLength(512);
             e.Property(x => x.OccurredAtUtc).HasColumnName("occurred_at_utc").IsRequired();
             e.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
             e.Property(x => x.PublishedAtUtc).HasColumnName("published_at_utc");

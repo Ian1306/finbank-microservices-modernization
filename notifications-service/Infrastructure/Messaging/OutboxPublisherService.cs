@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using NotificationsService.Application.Ports;
+using NotificationsService.Infrastructure.Observability;
 using NotificationsService.Infrastructure.Persistence;
+using Serilog.Context;
 
 namespace NotificationsService.Infrastructure.Messaging;
 
@@ -30,6 +32,11 @@ public class OutboxPublisherService(
 
                 foreach (var message in messages)
                 {
+                    using var traceScope = LogContext.PushProperty("TraceId", message.TraceParent);
+                    using var correlationScope = LogContext.PushProperty(
+                        "CorrelationId",
+                        TryReadCorrelationId(message.PayloadJson));
+
                     try
                     {
                         await publisher.PublishAsync(
@@ -39,6 +46,8 @@ public class OutboxPublisherService(
                             message.RoutingKey,
                             new Dictionary<string, string?>
                             {
+                                ["traceparent"] = message.TraceParent,
+                                ["tracestate"] = message.TraceState,
                                 ["correlationId"] = TryReadCorrelationId(message.PayloadJson),
                                 ["eventType"] = message.EventType
                             },
@@ -53,6 +62,9 @@ public class OutboxPublisherService(
                     }
                     catch (Exception ex)
                     {
+                        FinBankObservability.BrokerPublishFailures.Add(
+                            1,
+                            [new KeyValuePair<string, object?>("event.type", message.EventType)]);
                         message.MarkPublishFailed(ex.Message);
                         logger.LogWarning(
                             ex,

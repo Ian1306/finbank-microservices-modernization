@@ -6,13 +6,16 @@ using NotificationsService.Api;
 using NotificationsService.Application.Handlers;
 using NotificationsService.Application.Ports;
 using NotificationsService.Infrastructure.Messaging;
+using NotificationsService.Infrastructure.Observability;
 using NotificationsService.Infrastructure.Persistence;
 using NotificationsService.Infrastructure.Repositories;
 using Npgsql;
 using System.Text.Json.Serialization;
 using System.Text;
 
+const string serviceName = "notifications-service";
 var builder = WebApplication.CreateBuilder(args);
+builder.AddFinBankObservability(serviceName);
 
 var connectionString = builder.Configuration.GetConnectionString("Default")
     ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured.");
@@ -72,6 +75,9 @@ builder.Services.AddScoped<IEventPublisher, RabbitMqEventPublisher>();
 builder.Services.AddHostedService<OutboxPublisherService>();
 builder.Services.AddScoped<CreateNotificationCommandHandler>();
 builder.Services.AddScoped<GetNotificationsQueryHandler>();
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<NotificationsDbContext>("notifications-db")
+    .AddCheck<RabbitMqHealthCheck>("rabbitmq");
 
 var app = builder.Build();
 
@@ -93,6 +99,8 @@ using (var scope = app.Services.CreateScope())
             event_version varchar(20) not null,
             routing_key varchar(200) not null,
             payload_json jsonb not null,
+            traceparent varchar(200) null,
+            tracestate varchar(512) null,
             occurred_at_utc timestamp with time zone not null,
             created_at_utc timestamp with time zone not null,
             published_at_utc timestamp with time zone null,
@@ -103,13 +111,18 @@ using (var scope = app.Services.CreateScope())
             on notifications.outbox_messages(event_id);
         create index if not exists ix_outbox_messages_published_at_utc
             on notifications.outbox_messages(published_at_utc);
+        alter table notifications.outbox_messages
+            add column if not exists traceparent varchar(200) null;
+        alter table notifications.outbox_messages
+            add column if not exists tracestate varchar(512) null;
         """);
 }
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseFinBankObservability();
 
-app.MapGet("/health", () => "ok");
+app.MapHealthChecks("/health");
 app.MapNotificationsEndpoints();
 
 app.Run();

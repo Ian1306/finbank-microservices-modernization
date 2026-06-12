@@ -8,6 +8,8 @@ public class OutboxMessage
     public string EventVersion { get; private set; } = string.Empty;
     public string RoutingKey { get; private set; } = string.Empty;
     public string PayloadJson { get; private set; } = string.Empty;
+    public string? TraceParent { get; private set; }
+    public string? TraceState { get; private set; }
     public DateTime OccurredAtUtc { get; private set; }
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime? PublishedAtUtc { get; private set; }
@@ -24,7 +26,9 @@ public class OutboxMessage
         string eventVersion,
         string routingKey,
         string payloadJson,
-        DateTime occurredAtUtc)
+        DateTime occurredAtUtc,
+        string? traceParent,
+        string? traceState)
     {
         Id = Guid.NewGuid();
         EventId = eventId;
@@ -32,6 +36,8 @@ public class OutboxMessage
         EventVersion = eventVersion;
         RoutingKey = routingKey;
         PayloadJson = payloadJson;
+        TraceParent = traceParent;
+        TraceState = traceState;
         OccurredAtUtc = occurredAtUtc;
         CreatedAtUtc = DateTime.UtcNow;
     }

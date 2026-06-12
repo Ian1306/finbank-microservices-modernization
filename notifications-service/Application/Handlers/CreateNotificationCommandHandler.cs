@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Diagnostics;
 using FinBank.Contracts.Events;
 using NotificationsService.Application.Commands;
 using NotificationsService.Application.Ports;
@@ -47,7 +48,9 @@ public class CreateNotificationCommandHandler(INotificationRepository repository
                 integrationEvent.EventVersion,
                 RoutingKey,
                 JsonSerializer.Serialize(integrationEvent),
-                integrationEvent.OccurredAtUtc),
+                integrationEvent.OccurredAtUtc,
+                Activity.Current?.Id,
+                Activity.Current?.TraceStateString),
             cancellationToken);
 
         return notification;

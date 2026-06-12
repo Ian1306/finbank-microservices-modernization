@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ModularBank.Modules.Notifications.Application;
+using ModularBank.Shared.Infrastructure.Observability;
 using Npgsql;
 
 namespace ModularBank.Modules.Notifications.Infrastructure;
@@ -27,7 +28,8 @@ public static class NotificationsModuleExtensions
                 var baseUrl = configuration["Notifications:RemoteBaseUrl"]
                     ?? throw new InvalidOperationException("Notifications:RemoteBaseUrl is required when Notifications:Mode=Remote.");
                 client.BaseAddress = new Uri(baseUrl);
-            });
+            })
+            .AddHttpMessageHandler<CorrelationIdHttpMessageHandler>();
         }
         else
         {

@@ -3,6 +3,7 @@ using AuditService.Api;
 using AuditService.Application.Handlers;
 using AuditService.Application.Ports;
 using AuditService.Infrastructure.Messaging;
+using AuditService.Infrastructure.Observability;
 using AuditService.Infrastructure.Persistence;
 using AuditService.Infrastructure.Repositories;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -10,6 +11,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
+const string serviceName = "audit-service";
+builder.AddFinBankObservability(serviceName);
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -50,7 +53,9 @@ builder.Services
     });
 
 builder.Services.AddAuthorization();
-builder.Services.AddHealthChecks();
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<AuditDbContext>("audit-db")
+    .AddCheck<RabbitMqHealthCheck>("rabbitmq");
 
 var app = builder.Build();
 
@@ -76,6 +81,7 @@ using (var scope = app.Services.CreateScope())
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseFinBankObservability();
 
 app.MapHealthChecks("/health");
 app.MapAuditEndpoints();

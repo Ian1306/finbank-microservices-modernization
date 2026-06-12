@@ -1,13 +1,18 @@
 using System.Text;
 using System.Text.Json;
+using System.Diagnostics;
 using AuditService.Infrastructure.Persistence;
 using AuditService.Application.Commands;
 using AuditService.Application.Handlers;
+using AuditService.Infrastructure.Observability;
 using FinBank.Contracts.Events;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using OpenTelemetry;
+using OpenTelemetry.Context.Propagation;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using Serilog.Context;
 
 namespace AuditService.Infrastructure.Messaging;
 
@@ -99,6 +104,27 @@ public class RabbitMqNotificationCreatedConsumer(
                 var consumer = new AsyncEventingBasicConsumer(channel);
                 consumer.ReceivedAsync += async (_, args) =>
                 {
+                    var parentContext = Propagators.DefaultTextMapPropagator.Extract(
+                        default,
+                        args,
+                        static (carrier, key) => TryGetHeader(carrier, key));
+
+                    using var activity = FinBankObservability.ActivitySource.StartActivity(
+                        "rabbitmq consume NotificationCreated",
+                        ActivityKind.Consumer,
+                        parentContext.ActivityContext);
+
+                    activity?.SetTag("messaging.system", "rabbitmq");
+                    activity?.SetTag("messaging.destination.name", _options.Queue);
+                    activity?.SetTag("messaging.rabbitmq.routing_key", args.RoutingKey);
+                    activity?.SetTag("messaging.message.id", args.BasicProperties.MessageId);
+
+                    using var traceScope = LogContext.PushProperty("TraceId", Activity.Current?.TraceId.ToString());
+                    using var spanScope = LogContext.PushProperty("SpanId", Activity.Current?.SpanId.ToString());
+                    using var correlationScope = LogContext.PushProperty(
+                        "CorrelationId",
+                        TryGetHeader(args, "correlationId").FirstOrDefault());
+
                     try
                     {
                         var json = Encoding.UTF8.GetString(args.Body.ToArray());
@@ -117,6 +143,7 @@ public class RabbitMqNotificationCreatedConsumer(
                             integrationEvent.EventVersion != "1.0" ||
                             integrationEvent.EventId == Guid.Empty)
                         {
+                            activity?.SetTag("event.type", integrationEvent.EventType);
                             await PublishToDeadLetterAsync(channel, args, "invalid-contract", stoppingToken);
                             await channel.BasicAckAsync(args.DeliveryTag, multiple: false, stoppingToken);
                             return;
@@ -125,12 +152,20 @@ public class RabbitMqNotificationCreatedConsumer(
                         using var scope = scopeFactory.CreateScope();
                         var db = scope.ServiceProvider.GetRequiredService<AuditDbContext>();
 
+                        activity?.SetTag("event.id", integrationEvent.EventId.ToString());
+                        activity?.SetTag("event.type", integrationEvent.EventType);
+                        activity?.SetTag("event.version", integrationEvent.EventVersion);
+                        activity?.SetTag("correlation.id", integrationEvent.CorrelationId);
+
                         var alreadyProcessed = await db.ProcessedMessages.AnyAsync(
                             x => x.EventId == integrationEvent.EventId && x.Consumer == ConsumerName,
                             stoppingToken);
 
                         if (alreadyProcessed)
                         {
+                            FinBankObservability.BrokerMessagesDuplicated.Add(
+                                1,
+                                [new KeyValuePair<string, object?>("event.type", integrationEvent.EventType)]);
                             logger.LogInformation(
                                 "Evento duplicado ignorado por idempotencia. EventId={EventId} EventType={EventType}",
                                 integrationEvent.EventId,
@@ -174,6 +209,10 @@ public class RabbitMqNotificationCreatedConsumer(
                             "Evento consumido correctamente. EventId={EventId} EventType={EventType}",
                             integrationEvent.EventId,
                             integrationEvent.EventType);
+
+                        FinBankObservability.BrokerMessagesProcessed.Add(
+                            1,
+                            [new KeyValuePair<string, object?>("event.type", integrationEvent.EventType)]);
 
                         await channel.BasicAckAsync(args.DeliveryTag, multiple: false, stoppingToken);
                     }
@@ -236,6 +275,7 @@ public class RabbitMqNotificationCreatedConsumer(
             delay.TotalMilliseconds,
             args.BasicProperties.MessageId);
 
+        FinBankObservability.BrokerRetries.Add(1);
         await Task.Delay(delay, cancellationToken);
         await RepublishForRetryAsync(channel, args, nextAttempt, cancellationToken);
         await channel.BasicAckAsync(args.DeliveryTag, multiple: false, cancellationToken);
@@ -257,6 +297,7 @@ public class RabbitMqNotificationCreatedConsumer(
             body: args.Body,
             cancellationToken: cancellationToken);
 
+        FinBankObservability.BrokerDeadLetters.Add(1);
     }
 
     private async Task PublishToDeadLetterAsync(
@@ -327,4 +368,20 @@ public class RabbitMqNotificationCreatedConsumer(
         };
     }
 
+    private static string[] TryGetHeader(BasicDeliverEventArgs args, string key)
+    {
+        if (args.BasicProperties.Headers is null ||
+            !args.BasicProperties.Headers.TryGetValue(key, out var raw) ||
+            raw is null)
+        {
+            return [];
+        }
+
+        return raw switch
+        {
+            string value => [value],
+            byte[] bytes => [Encoding.UTF8.GetString(bytes)],
+            _ => [raw.ToString() ?? string.Empty]
+        };
+    }
 }

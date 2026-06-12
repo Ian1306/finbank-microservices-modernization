@@ -1,6 +1,10 @@
 using System.Text;
+using System.Diagnostics;
+using NotificationsService.Infrastructure.Observability;
 using NotificationsService.Application.Ports;
 using Microsoft.Extensions.Options;
+using OpenTelemetry;
+using OpenTelemetry.Context.Propagation;
 using RabbitMQ.Client;
 
 namespace NotificationsService.Infrastructure.Messaging;
@@ -29,6 +33,25 @@ public class RabbitMqEventPublisher(IOptions<RabbitMqOptions> options) : IEventP
         IReadOnlyDictionary<string, string?> headers,
         CancellationToken cancellationToken)
     {
+        var parentContext = Propagators.DefaultTextMapPropagator.Extract(
+            default,
+            headers,
+            static (carrier, key) =>
+                carrier.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
+                    ? [value]
+                    : []);
+
+        using var activity = FinBankObservability.ActivitySource.StartActivity(
+            $"rabbitmq publish {eventType}",
+            ActivityKind.Producer,
+            parentContext.ActivityContext);
+
+        activity?.SetTag("messaging.system", "rabbitmq");
+        activity?.SetTag("messaging.destination.name", _options.Exchange);
+        activity?.SetTag("messaging.rabbitmq.routing_key", routingKey);
+        activity?.SetTag("messaging.message.id", eventId);
+        activity?.SetTag("event.type", eventType);
+
         var factory = new ConnectionFactory
         {
             HostName = _options.HostName,
@@ -57,6 +80,11 @@ public class RabbitMqEventPublisher(IOptions<RabbitMqOptions> options) : IEventP
             Headers = headers.ToDictionary(x => x.Key, x => (object?)x.Value)
         };
 
+        Propagators.DefaultTextMapPropagator.Inject(
+            new PropagationContext(activity?.Context ?? Activity.Current?.Context ?? default, Baggage.Current),
+            properties.Headers,
+            static (carrier, key, value) => carrier[key] = value);
+
         await channel.BasicPublishAsync(
             exchange: _options.Exchange,
             routingKey: routingKey,
@@ -64,5 +92,9 @@ public class RabbitMqEventPublisher(IOptions<RabbitMqOptions> options) : IEventP
             basicProperties: properties,
             body: body,
             cancellationToken: cancellationToken);
+
+        FinBankObservability.BrokerMessagesPublished.Add(
+            1,
+            [new KeyValuePair<string, object?>("event.type", eventType)]);
     }
 }
